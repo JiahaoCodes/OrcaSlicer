@@ -32,6 +32,7 @@
 #include "ImGuizmo.h"
 
 #include <algorithm>
+#include <utility>
 #include <math.h>
 #include <cmath>
 
@@ -667,6 +668,10 @@ namespace IMGUIZMO_NAMESPACE
       Colors[TEXT]                  = ImVec4(1.000f, 1.000f, 1.000f, 1.000f);
       Colors[TEXT_SHADOW]           = ImVec4(0.000f, 0.000f, 0.000f, 1.000f);
       Colors[FACE]                  = ImVec4(0.776f, 0.804f, 0.839f, 1.000f);
+      Colors[FACE_FRONT_BACK]       = Colors[FACE_SIDE] = Colors[FACE];
+      Colors[FACE_EDGE]             = ImVec4(0.f, 0.f, 0.f, 0.f);
+      Colors[FACE_HOVERED]          = Colors[SELECTION];
+      Colors[FACE_TEXT_ACTIVE]      = Colors[TEXT];
 
       strcpy(AxisLabels[Axis_X], "x");
       strcpy(AxisLabels[Axis_Y], "y");
@@ -2864,6 +2869,7 @@ namespace IMGUIZMO_NAMESPACE
          ImVec2(0.25f, 0.5f), ImVec2(0.5f, 0.5f), ImVec2(0.25f, 0.5f),
          ImVec2(0.25f, 0.25f), ImVec2(0.5f, 0.25f), ImVec2(0.25f, 0.25f) };
 
+      const float scale = gContext.mStyle.ViewScale;
       // tag faces
       bool boxes[27]{};
       static int overBox = -1;
@@ -2882,17 +2888,11 @@ namespace IMGUIZMO_NAMESPACE
             // plan local space
             const vec_t n = directionUnary[normalIndex] * invert;
             vec_t viewSpaceNormal = n;
-            vec_t viewSpacePoint = n * 0.f;
             viewSpaceNormal.TransformVector(cubeView);
             viewSpaceNormal.Normalize();
-            viewSpacePoint.TransformPoint(cubeView);
-            const vec_t viewSpaceFacePlan = BuildPlan(viewSpacePoint, viewSpaceNormal);
-
-            // back face culling
-            if (viewSpaceFacePlan.w > 0.f)
-            {
+            // Orthographic projection: back-facing and edge-on faces have no visible label.
+            if (viewSpaceNormal.z <= FLT_EPSILON)
                continue;
-            }
 
             const vec_t facePlan = BuildPlan(n * 0.5f, n);
 
@@ -2906,64 +2906,60 @@ namespace IMGUIZMO_NAMESPACE
             const vec_t dx = directionUnary[perpXIndex];
             const vec_t dy = directionUnary[perpYIndex];
             const vec_t origin = directionUnary[normalIndex] - dx - dy;
-            ImU32 faceColor = GetColorU32(FACE);
+            // Fill the whole face once so the nine pick regions have no visible seams.
+            auto fillRegion = [&](ImVec2 a, ImVec2 b, ImVec2* points, COLOR color) {
+               auto project = [&](float x, float y) {
+                  return worldToPos((origin * 0.5f + dx * x + dy * y) * invert, res, position, size);
+               };
+               points[0] = project(a.x, a.y);
+               points[1] = project(a.x, b.y);
+               points[2] = project(b.x, b.y);
+               points[3] = project(b.x, a.y);
+               if (invert < 0.f)
+                  std::swap(points[1], points[3]); // ImGui expects clockwise winding.
+               gContext.mDrawList->AddConvexPolyFilled(points, 4, GetColorU32(color));
+            };
+            ImVec2 corners[4];
+            if (iPass)
+            {
+               const COLOR faceColors[] = { FACE_FRONT_BACK, FACE, FACE_SIDE };
+               fillRegion(ImVec2(0, 0), ImVec2(1, 1), corners, faceColors[normalIndex]);
+            }
             for (int iPanel = 0; iPanel < 9; iPanel++)
             {
                vec_t boxCoord = boxOrigin + indexVectorX * float(iPanel % 3) + indexVectorY * float(iPanel / 3) + makeVect(1.f, 1.f, 1.f);
-               const ImVec2 p = panelPosition[iPanel] * 2.f;
-               const ImVec2 s = panelSize[iPanel] * 2.f;
-               ImVec2 faceCoordsScreen[4];
-               vec_t panelPos[4] = { dx * p.x + dy * p.y,
-                                     dx * p.x + dy * (p.y + s.y),
-                                     dx * (p.x + s.x) + dy * (p.y + s.y),
-                                     dx * (p.x + s.x) + dy * p.y };
-
-               for (unsigned int iCoord = 0; iCoord < 4; iCoord++)
-               {
-                  faceCoordsScreen[iCoord] = worldToPos((panelPos[iCoord] + origin) * 0.5f * invert, res, position, size);
-               }
-
                const ImVec2 panelCorners[2] = { panelPosition[iPanel], panelPosition[iPanel] + panelSize[iPanel] };
                bool insidePanel = localx > panelCorners[0].x && localx < panelCorners[1].x && localy > panelCorners[0].y && localy < panelCorners[1].y;
                int boxCoordInt = int(boxCoord.x * 9.f + boxCoord.y * 3.f + boxCoord.z);
                IM_ASSERT(boxCoordInt < 27);
                boxes[boxCoordInt] |= insidePanel && (!isDraging) && gContext.mbMouseOver;
 
-               // draw face with lighter color
-               if (iPass)
+               if (iPass && boxes[boxCoordInt])
                {
-                  gContext.mDrawList->AddConvexPolyFilled(faceCoordsScreen, 4, faceColor);
-                  if (boxes[boxCoordInt])
-                  {
-                     gContext.mDrawList->AddConvexPolyFilled(faceCoordsScreen, 4, IM_COL32(0xF0, 0xA0, 0x60, 0x80));
+                  ImVec2 panel[4];
+                  fillRegion(panelCorners[0], panelCorners[1], panel, FACE_HOVERED);
 
 #if IMGUI_VERSION_NUM >= 18723
-                     ImGui::SetNextFrameWantCaptureMouse(true);
+                  ImGui::SetNextFrameWantCaptureMouse(true);
 #else
-                     ImGui::CaptureMouseFromApp();
+                  ImGui::CaptureMouseFromApp();
 #endif
-                     if (io.MouseDown[0] && !isClicking && !isDraging && GImGui->ActiveId == 0) {
-                        overBox = boxCoordInt;
-                        isClicking = true;
-                        isDraging  = true;
-                        interpolationFrames = 0;
-                     }
+                  if (io.MouseDown[0] && !isClicking && !isDraging && GImGui->ActiveId == 0) {
+                     overBox = boxCoordInt;
+                     isClicking = true;
+                     isDraging  = true;
+                     interpolationFrames = 0;
                   }
                }
             }
 
-             if (iPass) {
-                // Draw face label
-                ImDrawList* drawList        = gContext.mDrawList;
-                int         vtx_write_start = drawList->VtxBuffer.Size;
-
+            if (iPass) {
+                ImDrawList* drawList = gContext.mDrawList;
+                drawList->AddPolyline(corners, 4, GetColorU32(FACE_EDGE), ImDrawFlags_Closed, scale);
                 const auto label       = gContext.mStyle.FaceLabels[iFace];
                 ImVec2     labelSize   = ImGui::CalcTextSize(label);
                 float      scaleFactor = 2 / size.y;
                 auto       labelOrigin = labelSize * 0.5;
-
-                drawList->AddText(ImVec2(0, 0), GetColorU32(TEXT), label);
-                ImDrawVert* vtx_write_end = drawList->_VtxWritePtr;
 
                 vec_t tdx = directionUnary[perpXIndex];
                 vec_t tdy  = directionUnary[perpYIndex];
@@ -2992,6 +2988,15 @@ namespace IMGUIZMO_NAMESPACE
                     break;
                 }
 
+                // The ray intersection and text share the same face-local axes, even on an oblique face.
+                const bool hoverLabel = gContext.mbMouseOver && !isDraging &&
+                    fabsf(Dot(posOnPlan, tdx)) <= labelOrigin.x * scaleFactor &&
+                    fabsf(Dot(posOnPlan, tdy)) <= labelOrigin.y * scaleFactor;
+                // Allow for residual rotation after the view interpolation settles (0.25 degrees).
+                const bool faceOn = viewSpaceNormal.z >= std::cos(0.25f * DEG2RAD);
+                const int vtx_write_start = drawList->VtxBuffer.Size;
+                drawList->AddText(ImVec2(0, 0), GetColorU32(hoverLabel || faceOn ? FACE_TEXT_ACTIVE : TEXT), label);
+                ImDrawVert* vtx_write_end = drawList->_VtxWritePtr;
                 for (auto v = (drawList->VtxBuffer.Data + vtx_write_start); v < vtx_write_end; v++) {
                     auto  pp = ((v->pos - labelOrigin) * scaleFactor * invert2 + ImVec2{0.5, 0.5}) * 2.f;
                     vec_t pt = tdx * pp.x + tdy * pp.y;
@@ -3031,26 +3036,24 @@ namespace IMGUIZMO_NAMESPACE
             if (!visible) {
                 directionColorV.w *= 0.35f;
             }
-            ImU32 directionColor = ImGui::ColorConvertFloat4ToU32(directionColorV); // | IM_COL32(0x80, 0x80, 0x80, 0x00);
-            drawList->AddLine(baseSSpace, worldDirSSpace, directionColor, gContext.mStyle.TranslationLineThickness);
-            
-            /* ORCA Dont draw arrow heads
-            // Arrow head begin
-            ImVec2 dir(baseSSpace - worldDirSSpace);
-            
-            float d = sqrtf(ImLengthSqr(dir));
-            dir /= d; // Normalize
-            dir *= gContext.mStyle.TranslationLineArrowSize;
-            
-            ImVec2 ortogonalDir(dir.y, -dir.x); // Perpendicular vector
-            ImVec2 a(worldDirSSpace + dir);
-            drawList->AddTriangleFilled(worldDirSSpace - dir, a + ortogonalDir, a - ortogonalDir, directionColor);
-            // Arrow head end
-            */
-
-            // Axis text
-            ImVec2 labelSSpace = worldToPos(origin + dirAxis * 1.2f, res, position, size);
-            ImVec2 labelSize   = ImGui::CalcTextSize(gContext.mStyle.AxisLabels[i]);
+            const ImU32 directionColor = ImGui::ColorConvertFloat4ToU32(directionColorV);
+            const ImVec2 delta = worldDirSSpace - baseSSpace;
+            const float projectedLength = sqrtf(ImLengthSqr(delta));
+            const ImVec2 labelSize = ImGui::CalcTextSize(gContext.mStyle.AxisLabels[i]);
+            ImVec2 labelSSpace = baseSSpace;
+            // An axis pointing at the viewer projects to a point. Keep its letter without a degenerate arrow.
+            if (projectedLength > 8.f * scale)
+            {
+               const ImVec2 along = delta * (1.f / projectedLength);
+               const ImVec2 halfWidth = ImVec2(-along.y, along.x) * (3.f * scale);
+               const ImVec2 tip = worldDirSSpace + along * (3.f * scale);
+               const ImVec2 neck = tip - along * (7.f * scale);
+               drawList->AddLine(baseSSpace, neck, directionColor, 1.5f * scale);
+               drawList->AddTriangleFilled(tip, neck + halfWidth, neck - halfWidth, directionColor);
+               const float extent = fabsf(along.x) * labelSize.x + fabsf(along.y) * labelSize.y;
+               labelSSpace = tip + along * (2.f * scale + 0.5f * extent);
+            }
+            labelSSpace = ImClamp(labelSSpace, position + labelSize * 0.5f, position + size - labelSize * 0.5f);
             drawList->AddText(labelSSpace - labelSize * 0.5, directionColor, gContext.mStyle.AxisLabels[i]);
          }
       }

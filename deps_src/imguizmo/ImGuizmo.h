@@ -258,6 +258,11 @@ namespace IMGUIZMO_NAMESPACE
       TEXT,
       TEXT_SHADOW,
       FACE,
+      FACE_FRONT_BACK,
+      FACE_SIDE,
+      FACE_EDGE,
+      FACE_HOVERED,
+      FACE_TEXT_ACTIVE,
       COUNT
    };
 
@@ -293,6 +298,7 @@ namespace IMGUIZMO_NAMESPACE
       float HatchedAxisLineThickness;   // Thickness of hatched axis lines
       float CenterCircleSize;           // Size of circle at the center of the translate/scale gizmo
 
+      float ViewScale = 1.f;            // Pixel scale of the view cube, independent of translation gizmos
       ImVec4 Colors[COLOR::COUNT];
 
       char AxisLabels[Axis::Axis_COUNT][32];

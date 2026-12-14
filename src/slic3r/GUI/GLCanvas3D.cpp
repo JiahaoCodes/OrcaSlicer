@@ -7688,8 +7688,16 @@ void GLCanvas3D::_render_3d_navigator()
     style.Colors[ImGuizmo::COLOR::DIRECTION_X] = ImGuiWrapper::to_ImVec4(ColorRGBA::Y());
     style.Colors[ImGuizmo::COLOR::DIRECTION_Y] = ImGuiWrapper::to_ImVec4(ColorRGBA::Z());
     style.Colors[ImGuizmo::COLOR::DIRECTION_Z] = ImGuiWrapper::to_ImVec4(ColorRGBA::X());
-    style.Colors[ImGuizmo::COLOR::TEXT] = m_is_dark ? ImVec4(224 / 255.f, 224 / 255.f, 224 / 255.f, 1.f) : ImVec4(.2f, .2f, .2f, 1.0f);
-    style.Colors[ImGuizmo::COLOR::FACE]        = m_is_dark ? ImVec4(0.23f, 0.23f, 0.23f, 1.f) : ImVec4(0.77f, 0.77f, 0.77f, 1);
+    const auto theme_color = [this](ImU32 light, ImU32 dark) {
+        return ImGui::ColorConvertU32ToFloat4(m_is_dark ? dark : light);
+    };
+    style.Colors[ImGuizmo::TEXT]             = theme_color(IM_COL32(41, 53, 61, 255),    IM_COL32(239, 244, 247, 255));
+    style.Colors[ImGuizmo::FACE]             = theme_color(IM_COL32_WHITE,                IM_COL32(66, 74, 85, 255));
+    style.Colors[ImGuizmo::FACE_FRONT_BACK]  = theme_color(IM_COL32(245, 247, 249, 255), IM_COL32(53, 59, 68, 255));
+    style.Colors[ImGuizmo::FACE_SIDE]        = theme_color(IM_COL32(232, 237, 241, 255), IM_COL32(44, 50, 58, 255));
+    style.Colors[ImGuizmo::FACE_EDGE]        = theme_color(IM_COL32(200, 208, 216, 255), IM_COL32(102, 114, 128, 255));
+    style.Colors[ImGuizmo::FACE_HOVERED]     = theme_color(IM_COL32(217, 246, 239, 255), IM_COL32(19, 86, 77, 255));
+    style.Colors[ImGuizmo::FACE_TEXT_ACTIVE] = theme_color(IM_COL32(0, 96, 207, 255),    IM_COL32(131, 199, 255, 255));
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_X], _u8L_CONTEXT("Y", "Axis").c_str()); // ORCA use uppercase to match text on tranform widgets
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_Y], _u8L_CONTEXT("Z", "Axis").c_str()); // ORCA use uppercase to match text on tranform widgets
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_Z], _u8L_CONTEXT("X", "Axis").c_str()); // ORCA use uppercase to match text on tranform widgets
@@ -7706,6 +7714,7 @@ void GLCanvas3D::_render_3d_navigator()
     sc *= (float) dpi / (float) DPI_DEFAULT;
 #endif // WIN32
 
+    style.ViewScale = sc;
     const float viewManipulateLeft = 0;
     const float viewManipulateTop  = io.DisplaySize.y;
     const float camDistance        = 8.f;
