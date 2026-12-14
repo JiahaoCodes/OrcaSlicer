@@ -12383,6 +12383,10 @@ msgstr "该名称是系统保留名称。"
 msgid "The name is too long."
 msgstr "名称过长。"
 
+# AI Translated
+msgid "The name exceeds the character limit."
+msgstr "名称超过字符长度限制。"
+
 msgid "The name cannot be the same as a preset alias name."
 msgstr "名称不能和一个预设的别名相同。"
 

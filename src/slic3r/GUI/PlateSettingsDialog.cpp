@@ -1,4 +1,10 @@
 #include "PlateSettingsDialog.hpp"
+#include "I18N.hpp"
+#include "Widgets/Button.hpp"
+#include <wx/defs.h>
+#include <wx/stattext.h>
+#include <wx/unichar.h>
+#include <wx/window.h>
 #include "MsgDialog.hpp"
 #include "Widgets/DialogButtons.hpp"
 #include <climits>
@@ -389,6 +395,40 @@ void OtherLayersSeqPanel::sync_layers_print_seq(int selection, const std::vector
 }
 
 
+static bool valid_plate_name_length(const wxString &name)
+{
+    constexpr size_t max_length = 32;
+    size_t length = 0;
+    for (wxUniChar ch : name) {
+        // On UTF-16 builds the leading surrogate already counted the character.
+        if (ch.GetValue() >= 0xdc00 && ch.GetValue() <= 0xdfff)
+            continue;
+        if (++length > max_length)
+            return false;
+    }
+    return true;
+}
+
+static wxStaticText *create_plate_name_warning(wxWindow *parent)
+{
+    auto *warning = new wxStaticText(parent, wxID_ANY, _L("The name exceeds the character limit."));
+    warning->SetFont(Label::Body_13);
+    warning->Hide();
+    return warning;
+}
+
+static void bind_plate_name_validation(wxTextCtrl *input, wxStaticText *warning, Button *ok)
+{
+    input->Bind(wxEVT_TEXT, [input, warning, ok](wxCommandEvent &event) {
+        const bool valid = valid_plate_name_length(input->GetValue());
+        if (!valid)
+            warning->SetForegroundColour(wxColour(255, 102, 0));
+        warning->Show(!valid);
+        ok->Enable(valid);
+        event.Skip();
+    });
+}
+
 PlateSettingsDialog::PlateSettingsDialog(wxWindow* parent, const wxString& title, bool only_layer_seq, const wxPoint& pos, const wxSize& size, long style)
 :DPIDialog(parent, wxID_ANY, title, pos, size, style)
 {
@@ -408,6 +448,12 @@ PlateSettingsDialog::PlateSettingsDialog(wxWindow* parent, const wxString& title
     m_ti_plate_name = new TextInput(this, wxString::FromDouble(0.0), "", "", wxDefaultPosition, wxSize(FromDIP(240),-1), wxTE_PROCESS_ENTER);
     top_sizer->Add(plate_name_txt, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxTOP | wxBOTTOM, FromDIP(5));
     top_sizer->Add(m_ti_plate_name, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT | wxTOP | wxBOTTOM, FromDIP(5));
+    wxStaticText *warning = nullptr;
+    if (!only_layer_seq) {
+        warning = create_plate_name_warning(this);
+        top_sizer->AddSpacer(0);
+        top_sizer->Add(warning, 0, wxRESERVE_SPACE_EVEN_IF_HIDDEN);
+    }
 
     m_bed_type_choice = new ComboBox( this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(240),-1), 0, NULL, wxCB_READONLY );
     auto pm           = wxGetApp().plater()->get_curr_printer_model();
@@ -526,7 +572,12 @@ PlateSettingsDialog::PlateSettingsDialog(wxWindow* parent, const wxString& title
 
     auto dlg_btns = new DialogButtons(this, {"OK", "Cancel"});
 
-    dlg_btns->GetOK()->Bind(wxEVT_BUTTON, [this](auto& e) {
+    if (warning)
+        bind_plate_name_validation(m_ti_plate_name->GetTextCtrl(), warning, dlg_btns->GetOK());
+
+    dlg_btns->GetOK()->Bind(wxEVT_BUTTON, [this, only_layer_seq](auto& e) {
+        if (!only_layer_seq && !valid_plate_name_length(get_plate_name()))
+            return;
         wxCommandEvent evt(EVT_SET_BED_TYPE_CONFIRM, GetId());
         static_cast<wxEvtHandler*>(m_other_layers_seq_panel)->ProcessEvent(evt);
         GetEventHandler()->ProcessEvent(evt);
@@ -548,9 +599,7 @@ PlateSettingsDialog::PlateSettingsDialog(wxWindow* parent, const wxString& title
     m_sizer_main->AddSpacer(FromDIP(20));
     m_sizer_main->Add(dlg_btns, 0, wxEXPAND);
 
-    SetSizer(m_sizer_main);
-    Layout();
-    m_sizer_main->Fit(this);
+    SetSizerAndFit(m_sizer_main);
 
     CenterOnParent();
 
@@ -711,26 +760,26 @@ PlateNameEditDialog::PlateNameEditDialog(wxWindow *parent, wxWindowID id, const 
     auto plate_name_txt = new wxStaticText(this, wxID_ANY, _L("Plate name"));
     plate_name_txt->SetFont(Label::Body_14);
     m_ti_plate_name = new TextInput(this, wxString::FromDouble(0.0), "", "", wxDefaultPosition, wxSize(FromDIP(240), -1), wxTE_PROCESS_ENTER);
-    m_ti_plate_name->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent &e) {
-        if (this->IsModal())
-            EndModal(wxID_YES);
-        else
-            this->Close();
-    });
     top_sizer->Add(plate_name_txt, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT | wxALL, FromDIP(5));
     top_sizer->Add(m_ti_plate_name, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT | wxALL, FromDIP(5));
-    m_ti_plate_name->GetTextCtrl()->SetMaxLength(250);
-
-    m_sizer_main->Add(top_sizer, 0, wxEXPAND | wxALL, FromDIP(30));
+    m_sizer_main->Add(top_sizer, 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, FromDIP(30));
+    auto *warning = create_plate_name_warning(this);
+    m_sizer_main->Add(warning, 0, wxLEFT | wxRIGHT | wxRESERVE_SPACE_EVEN_IF_HIDDEN, FromDIP(35));
+    m_sizer_main->AddSpacer(FromDIP(15));
 
     auto dlg_btns = new DialogButtons(this, {"OK", "Cancel"});
 
-    dlg_btns->GetOK()->Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
+    bind_plate_name_validation(m_ti_plate_name->GetTextCtrl(), warning, dlg_btns->GetOK());
+    auto confirm = [this](wxCommandEvent &) {
+        if (!valid_plate_name_length(get_plate_name()))
+            return;
         if (this->IsModal())
             EndModal(wxID_YES);
         else
             this->Close();
-    });
+    };
+    m_ti_plate_name->Bind(wxEVT_TEXT_ENTER, confirm);
+    dlg_btns->GetOK()->Bind(wxEVT_BUTTON, confirm);
 
     dlg_btns->GetCANCEL()->Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
         if (this->IsModal())
@@ -741,9 +790,7 @@ PlateNameEditDialog::PlateNameEditDialog(wxWindow *parent, wxWindowID id, const 
 
     m_sizer_main->Add(dlg_btns, 0, wxEXPAND, FromDIP(20));
 
-    SetSizer(m_sizer_main);
-    Layout();
-    m_sizer_main->Fit(this);
+    SetSizerAndFit(m_sizer_main);
 
     CenterOnParent();
 
