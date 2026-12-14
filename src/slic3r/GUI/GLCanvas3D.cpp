@@ -3080,14 +3080,13 @@ float GLCanvas3D::get_collapse_toolbar_height() const
     return collapse_side() != CollapseSide::None ? collapse_toolbar().get_height() : 0;
 }
 
-// The bottom-left corner: the 3D navigator, then the column of round canvas buttons beside it, in
+// The bottom-left corner: the 3D navigator, then the floating canvas toolbar beside it, in
 // units of the toolbar scale. Shared by _render_3d_navigator, _render_canvas_toolbar,
 // get_canvas_toolbar_right and canvas_corner_height, so an overlay kept clear of the corner follows its layout.
 static constexpr float NAVIGATOR_SIZE         = 128.f;
 static constexpr float CANVAS_TOOLBAR_MARGIN  = 10.f;   // off the canvas edge, when there is no navigator
-static constexpr float CANVAS_TOOLBAR_PADDING = 2.f;
-static constexpr float CANVAS_TOOLBAR_BUTTON  = 36.f;
-static constexpr float CANVAS_TOOLBAR_SPACING = 6.f;
+static constexpr float CANVAS_TOOLBAR_PADDING = 3.f;
+static constexpr float CANVAS_TOOLBAR_BUTTON  = 33.f;
 
 // What the corner takes at the left edge of the canvas: the 3D navigator, or else the canvas toolbar.
 static float canvas_corner_height()
@@ -3095,7 +3094,7 @@ static float canvas_corner_height()
     if (wxGetApp().show_3d_navigator())
         return NAVIGATOR_SIZE;
     const int buttons = wxGetApp().show_canvas_zoom_button() ? 3 : 2;
-    return CANVAS_TOOLBAR_MARGIN + 2.f * CANVAS_TOOLBAR_PADDING + buttons * CANVAS_TOOLBAR_BUTTON + (buttons - 1) * CANVAS_TOOLBAR_SPACING;
+    return CANVAS_TOOLBAR_MARGIN + 2.f * CANVAS_TOOLBAR_PADDING + buttons * CANVAS_TOOLBAR_BUTTON;
 }
 
 float GLCanvas3D::get_canvas_toolbar_right() const
@@ -4788,6 +4787,15 @@ void GLCanvas3D::on_idle(wxIdleEvent& evt)
     m_overlay_dirty |= imgui_requires_extra_frame;
 #endif // ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
     m_dirty |= GLTexture::Compressor::has_compressed_texture_to_refresh();
+    // Timer events only wake idle. A stationary pointer must still finish the grip animation.
+    if (m_canvas_toolbar.next_frame != std::chrono::steady_clock::time_point{}) {
+        const auto remaining = m_canvas_toolbar.next_frame - std::chrono::steady_clock::now();
+        if (remaining <= std::chrono::steady_clock::duration::zero()) {
+            m_canvas_toolbar.next_frame = {};
+            m_overlay_dirty = true;
+        } else
+            schedule_extra_frame(1 + int(std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count()));
+    }
     // the render timer only wakes the idle loop; the frame that puts the preview's toolpaths back
     // after a wheel burst has to be asked for here, once the settle time is really up
     if (m_preview_settle_pending) {
@@ -7661,7 +7669,6 @@ static const float cameraProjection[16] = {1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.
 void GLCanvas3D::_render_3d_navigator()
 {
     if (!wxGetApp().show_3d_navigator()) {
-        m_canvas_toolbar_pos[0] = 0;
         m_navigator_dragging = false;
         m_navigator_animating = false;
         return;
@@ -7717,7 +7724,6 @@ void GLCanvas3D::_render_3d_navigator()
     }
 
     const float size  = NAVIGATOR_SIZE * sc;
-    m_canvas_toolbar_pos[0] = size;
     const auto result = ImGuizmo::ViewManipulate(cameraView, cameraProjection, ImGuizmo::OPERATION::ROTATE, ImGuizmo::MODE::WORLD, nullptr,
                                                  camDistance, ImVec2(viewManipulateLeft, viewManipulateTop - size), ImVec2(size, size),
                                                  0x00101010);
@@ -12059,36 +12065,111 @@ void GLCanvas3D::_render_canvas_toolbar()
         sc *= (float) dpi / (float) DPI_DEFAULT;
     #endif // WIN32
 
-    ImVec2        btn_size = ImVec2(CANVAS_TOOLBAR_BUTTON, CANVAS_TOOLBAR_BUTTON) * sc;
-    ImVec2        margin   = ImVec2(m_canvas_toolbar_pos[0] > 0 ? 0.f : (CANVAS_TOOLBAR_MARGIN * sc), CANVAS_TOOLBAR_MARGIN * sc);
-    ImVec2        spacing  = ImVec2(CANVAS_TOOLBAR_SPACING, CANVAS_TOOLBAR_SPACING) * sc;
-    ImVec2        padding  = ImVec2(CANVAS_TOOLBAR_PADDING, CANVAS_TOOLBAR_PADDING) * sc;
-    Vec2i32       pos      = {
-        m_canvas_toolbar_pos[0]        + margin.x,
-        get_canvas_size().get_height() - margin.y
+    const bool zoom_btn = wxGetApp().show_canvas_zoom_button();
+    const float button = std::round(CANVAS_TOOLBAR_BUTTON * sc);
+    const float pad = std::round(CANVAS_TOOLBAR_PADDING * sc);
+    const ImVec2 size(button + 2.f * pad, (zoom_btn ? 3 : 2) * button + 2.f * pad);
+    const ImVec2 canvas(get_canvas_size().get_width(), get_canvas_size().get_height());
+    const float margin = CANVAS_TOOLBAR_MARGIN * sc;
+    const float handle = std::round(20.f * sc);
+    const ImGuiIO& io = ImGui::GetIO();
+    auto& toolbar = m_canvas_toolbar;
+
+    // Anchor the button panel, independent of the animated handle above it.
+    ImVec2 pos = toolbar.position.x < 0.f ?
+        ImVec2(wxGetApp().show_3d_navigator() ? NAVIGATOR_SIZE * sc : margin, canvas.y - margin - size.y) :
+        toolbar.position * sc;
+    if (toolbar.dragging && ImGui::IsMousePosValid())
+        pos = io.MousePos - toolbar.grab_offset;
+    pos.x = std::clamp(pos.x, 0.f, std::max(0.f, canvas.x - size.x));
+    const float max_y = std::max(0.f, canvas.y - size.y);
+    pos.y = std::clamp(pos.y, std::min(handle, max_y), max_y);
+    if (toolbar.dragging) {
+        toolbar.position = pos * (1.f / sc);
+        if (!io.MouseDown[0]) {
+            toolbar.dragging = false;
+            toolbar.wait_for_exit = true;
+            toolbar.hide_at = {};
+        }
+    }
+
+    // Observe the strip without putting an invisible input window over the scene.
+    const bool near_grip = ImGui::IsMouseHoveringRect(pos - ImVec2(0.f, 16.f * sc), pos + ImVec2(size.x, 6.f * sc), false);
+    if (!near_grip)
+        toolbar.wait_for_exit = false;
+    const auto now = std::chrono::steady_clock::now();
+    // Idle may have lasted seconds since the last hover frame. Start the delay on exit.
+    if (toolbar.dragging || (near_grip && !toolbar.wait_for_exit && !ImGui::IsAnyMouseDown()))
+        toolbar.hide_at = std::chrono::steady_clock::time_point::max();
+    else if (toolbar.hide_at == std::chrono::steady_clock::time_point::max())
+        toolbar.hide_at = now + std::chrono::milliseconds(300);
+    const bool show = now < toolbar.hide_at;
+    const float elapsed = std::chrono::duration<float>(now - toolbar.last_frame).count();
+    toolbar.last_frame = now;
+    const float step = std::min(elapsed, 0.033f) / 0.15f;
+    toolbar.reveal = std::clamp(toolbar.reveal + (show ? step : -step), 0.f, 1.f);
+    toolbar.next_frame = {};
+    if (toolbar.reveal != (show ? 1.f : 0.f))
+        toolbar.next_frame = now + std::chrono::milliseconds(16);
+    else if (show && toolbar.hide_at != std::chrono::steady_clock::time_point::max())
+        toolbar.next_frame = toolbar.hide_at;
+    if (toolbar.next_frame > now)
+        schedule_extra_frame(1 + int(std::chrono::duration_cast<std::chrono::milliseconds>(toolbar.next_frame - now).count()));
+
+    const float extra = std::round(handle * toolbar.reveal);
+    ImGui::SetNextWindowPos(pos - ImVec2(0.f, extra));
+    ImGui::SetNextWindowSize(size + ImVec2(0.f, extra));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.f, 0.f));
+    imgui.begin(_L("Canvas Toolbar"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
+                                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse);
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 top = ImGui::GetWindowPos();
+    const ImVec2 bottom = top + ImGui::GetWindowSize();
+    const ImU32 ink = m_is_dark ? IM_COL32(239, 244, 247, 255) : IM_COL32(41, 53, 61, 255);
+    const float radius = 9.f * sc;
+    draw->PushClipRectFullScreen();
+    draw->AddRectFilled(top - ImVec2(sc, 0.f), bottom + ImVec2(sc, 2.f * sc), IM_COL32(0, 0, 0, 22), radius + sc);
+    draw->AddRectFilled(top, bottom, m_is_dark ? IM_COL32(53, 59, 68, 255) : IM_COL32_WHITE, radius);
+    draw->PopClipRect();
+
+    if (extra > 0.f) {
+        ImGui::SetCursorScreenPos(top);
+        ImGui::InvisibleButton("##grip", ImVec2(size.x, extra + pad));
+        if (ImGui::IsItemActivated()) {
+            toolbar.grab_offset = io.MousePos - pos;
+            toolbar.dragging = true;
+        }
+        if (ImGui::IsItemHovered() || toolbar.dragging)
+            ImGui::SetMouseCursor(toolbar.dragging ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
+        ImVec4 dots = ImGui::ColorConvertU32ToFloat4(ink);
+        dots.w *= toolbar.reveal * (ImGui::IsItemHovered() ? 1.f : 0.55f);
+        for (int row = 0; row < 2; ++row)
+            for (int col = 0; col < 4; ++col)
+                draw->AddCircleFilled(top + ImVec2(size.x * 0.5f + (col - 1.5f) * 6.f * sc, extra * (0.4f + row * 0.3f)), 1.3f * sc, ImGui::GetColorU32(dots));
+    }
+
+    ImGui::SetCursorPosY(extra + pad);
+    auto icon_button = [&](const char* id, GLGizmosManager::MENU_ICON_NAME icon, bool active) {
+        ImGui::SetCursorPosX(pad);
+        const bool clicked = ImGui::InvisibleButton(id, ImVec2(button, button));
+        const ImVec2 min = ImGui::GetItemRectMin();
+        const ImVec2 max = ImGui::GetItemRectMax();
+        const ImVec2 inset = ImVec2(1.f, 1.f) * ((button - std::round(20.f * sc)) * 0.5f);
+        if (active || ImGui::IsItemHovered()) {
+            const ImU32 hover = m_is_dark ? IM_COL32(72, 81, 91, 255) : IM_COL32(233, 238, 242, 255);
+            const ImU32 selected = m_is_dark ? IM_COL32(19, 86, 77, 255) : IM_COL32(217, 246, 239, 255);
+            draw->AddRectFilled(min, max, active ? selected : hover, 8.f * sc);
+        }
+        const ImU32 accent = m_is_dark ? IM_COL32(105, 236, 210, 255) : IM_COL32(0, 123, 104, 255);
+        draw->AddImage(m_gizmos.get_icon_texture_id(icon), min + inset, max - inset, ImVec2(0, 0), ImVec2(1, 1), active ? accent : ink);
+        return clicked;
     };
-    bool          zoom_btn = wxGetApp().show_canvas_zoom_button();
 
-    imgui.set_next_window_pos(pos[0], pos[1], ImGuiCond_Always, 0, 1); // pivot bottom-left
-
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0    );
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding   , {0,0});
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing    , {0,0});
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding  , padding); // without padding images clipping
-
-    imgui.begin(_L("Canvas Toolbar"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
-                                           ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse);//
-
-    // Section view, on top so its panel opens above the toolbar.
-    const bool  section_view = is_section_view_active();
-    ImTextureID s_normal_id  = m_gizmos.get_icon_texture_id(section_view ?
-        (m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_SECTION_ACTIVE_DARK : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_SECTION_ACTIVE) :
-        (m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_SECTION_DARK        : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_SECTION));
-    ImTextureID s_hover_id   = m_gizmos.get_icon_texture_id(section_view ?
-        (m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_SECTION_ACTIVE_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_SECTION_ACTIVE_HOVER) :
-        (m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_SECTION_DARK_HOVER        : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_SECTION_HOVER));
-
-    if (ImGui::ImageButton3(s_normal_id, s_hover_id, btn_size)) {
+    const bool section_view = is_section_view_active();
+    if (icon_button("##section", GLGizmosManager::IC_CANVAS_SECTION, section_view)) {
         m_section_view->panel_open = !m_section_view->panel_open;
         if (m_section_view->panel_open && !section_view)
             set_section_view_ratio(SECTION_VIEW_START_RATIO);
@@ -12101,27 +12182,13 @@ void GLCanvas3D::_render_canvas_toolbar()
             align_section_view_to_camera();
         imgui.tooltip(_L("Section view"), ImGui::GetFontSize() * 20.0f);
     }
-    const ImVec2 section_panel_pos = ImGui::GetItemRectMin() - ImVec2(0.f, spacing.y);
+    const ImVec2 section_panel_pos(pos.x, pos.y - handle - 4.f * sc);
 
-    ImGui::Dummy({ 0, spacing.y});
+    if (icon_button("##menu", GLGizmosManager::IC_CANVAS_MENU, ImGui::IsPopupOpen("CanvasToolbarMenu")))
+        ImGui::OpenPopup("CanvasToolbarMenu");
 
-    ImTextureID m_normal_id = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_DARK       : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU);
-    ImTextureID m_hover_id  = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_HOVER);
-
-    if (ImGui::ImageButton3(m_normal_id, m_hover_id, btn_size)) {
-        if(!ImGui::IsPopupOpen("CanvasToolbarMenu")){
-            ImGui::SetNextWindowPos(ImVec2(pos[0] + padding.x, pos[1] - padding.y - (zoom_btn ? (btn_size.y + spacing.y) : 0.f)), ImGuiCond_Always, ImVec2(0, 1)); // pivot bottom-left
-            ImGui::OpenPopup("CanvasToolbarMenu");
-        }
-    }
- 
-    if(zoom_btn){
-        ImGui::Dummy({ 0, spacing.y});
-
-        ImTextureID z_normal_id = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ZOOM_DARK       : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ZOOM);
-        ImTextureID z_hover_id  = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ZOOM_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ZOOM_HOVER);
-
-        if (ImGui::ImageButton3(z_normal_id, z_hover_id, btn_size)) {
+    if (zoom_btn) {
+        if (icon_button("##zoom", GLGizmosManager::IC_CANVAS_ZOOM, false)) {
 #ifdef SLIC3R_CAD
             // The Design tab selects and sketches outside the canvas's selection and volumes, so
             // it names what to frame. Framed along the current view, which is often square to a
@@ -12151,7 +12218,7 @@ void GLCanvas3D::_render_canvas_toolbar()
         }
     }
 
-    ImGui::PopStyleVar(4); // Window
+    ImGui::PopStyleVar(2);
 
     ImGui::PushStyleColor(ImGuiCol_PopupBg           , m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG);
     ImGui::PushStyleColor(ImGuiCol_Separator         , m_is_dark ? ImVec4(1, 1, 1, .20f) : ImVec4(0, 0, 0, .2f));
@@ -12348,10 +12415,10 @@ void GLCanvas3D::_render_canvas_toolbar()
 
     imgui.end();
 
-    _render_section_view_panel(section_panel_pos);
+    _render_section_view_panel(section_panel_pos, bottom.y + 4.f * sc);
 }
 
-void GLCanvas3D::_render_section_view_panel(const ImVec2& bottom_left)
+void GLCanvas3D::_render_section_view_panel(const ImVec2& toolbar_top, float toolbar_bottom)
 {
     if (!m_section_view->panel_open)
         return;
@@ -12365,7 +12432,13 @@ void GLCanvas3D::_render_section_view_panel(const ImVec2& bottom_left)
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f) * sc);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.f, 4.f) * sc);
 
-    ImGui::SetNextWindowPos(bottom_left, ImGuiCond_Always, ImVec2(0.f, 1.f));
+    const ImGuiWindow* panel = ImGui::FindWindowByName("##CanvasSectionView");
+    const ImVec2 panel_size = panel ? panel->Size : ImVec2(0.f, ImGui::GetFrameHeight() + 16.f * sc);
+    const float x = std::clamp(toolbar_top.x, 0.f, std::max(0.f, get_canvas_size().get_width() - panel_size.x));
+    if (toolbar_top.y >= panel_size.y)
+        ImGui::SetNextWindowPos(ImVec2(x, toolbar_top.y), ImGuiCond_Always, ImVec2(0.f, 1.f));
+    else
+        ImGui::SetNextWindowPos(ImVec2(x, toolbar_bottom));
     imgui.begin(std::string("##CanvasSectionView"), ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
                                                    ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar);
 

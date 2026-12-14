@@ -335,51 +335,8 @@ bool GLGizmosManager::init_icon_textures()
     else
         return false;
 
-    if (IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/canvas_menu.svg", 72, 72, texture_id))
-        icon_list.insert(std::make_pair((int) IC_CANVAS_MENU, texture_id));
-    else
-        return false;
-
-    if (IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/canvas_menu_hover.svg", 72, 72, texture_id))
-        icon_list.insert(std::make_pair((int) IC_CANVAS_MENU_HOVER, texture_id));
-    else
-        return false;
-
-    if (IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/canvas_menu_dark.svg", 72, 72, texture_id))
-        icon_list.insert(std::make_pair((int) IC_CANVAS_MENU_DARK, texture_id));
-    else
-        return false;
-
-    if (IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/canvas_menu_dark_hover.svg", 72, 72, texture_id))
-        icon_list.insert(std::make_pair((int) IC_CANVAS_MENU_DARK_HOVER, texture_id));
-    else
-        return false;
-
-    if (IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/canvas_zoom.svg", 72, 72, texture_id))
-        icon_list.insert(std::make_pair((int) IC_CANVAS_ZOOM, texture_id));
-    else
-        return false;
-
-    if (IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/canvas_zoom_hover.svg", 72, 72, texture_id))
-        icon_list.insert(std::make_pair((int) IC_CANVAS_ZOOM_HOVER, texture_id));
-    else
-        return false;
-
-    if (IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/canvas_zoom_dark.svg", 72, 72, texture_id))
-        icon_list.insert(std::make_pair((int) IC_CANVAS_ZOOM_DARK, texture_id));
-    else
-        return false;
-
-    if (IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/canvas_zoom_dark_hover.svg", 72, 72, texture_id))
-        icon_list.insert(std::make_pair((int) IC_CANVAS_ZOOM_DARK_HOVER, texture_id));
-    else
-        return false;
-
     for (const auto& [icon, name] : std::initializer_list<std::pair<MENU_ICON_NAME, const char*>>{
-             { IC_CANVAS_SECTION, "canvas_section" }, { IC_CANVAS_SECTION_HOVER, "canvas_section_hover" },
-             { IC_CANVAS_SECTION_DARK, "canvas_section_dark" }, { IC_CANVAS_SECTION_DARK_HOVER, "canvas_section_dark_hover" },
-             { IC_CANVAS_SECTION_ACTIVE, "canvas_section_active" }, { IC_CANVAS_SECTION_ACTIVE_HOVER, "canvas_section_active_hover" },
-             { IC_CANVAS_SECTION_ACTIVE_DARK, "canvas_section_active_dark" }, { IC_CANVAS_SECTION_ACTIVE_DARK_HOVER, "canvas_section_active_dark_hover" } }) {
+             { IC_CANVAS_MENU, "canvas_menu" }, { IC_CANVAS_ZOOM, "canvas_zoom" }, { IC_CANVAS_SECTION, "canvas_section" } }) {
         if (!IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/" + name + ".svg", 72, 72, texture_id))
             return false;
         icon_list.insert(std::make_pair((int) icon, texture_id));

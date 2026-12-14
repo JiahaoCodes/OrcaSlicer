@@ -787,7 +787,14 @@ private:
     bool     m_plate_switcher_scrollbar{ false };
     mutable GLToolbar m_assemble_view_toolbar;
     mutable IMReturnToolbar m_return_toolbar;
-    mutable Vec2i32 m_canvas_toolbar_pos = {140, 5};
+    struct CanvasToolbar {
+        ImVec2 position{-1.f, -1.f}; // Unscaled top left of the buttons. Negative until first dragged.
+        ImVec2 grab_offset{};
+        bool dragging{false};
+        bool wait_for_exit{false};
+        float reveal{0.f};
+        std::chrono::steady_clock::time_point last_frame{}, hide_at{}, next_frame{};
+    } m_canvas_toolbar;
     mutable float m_sc{1};
     mutable float m_paint_toolbar_width;
     bool m_collapse_toolbar_enabled{true};
@@ -1773,7 +1780,7 @@ private:
     void _render_assemble_view_toolbar() const;
     void _render_return_toolbar() const;
     void _render_canvas_toolbar();
-    void _render_section_view_panel(const ImVec2& bottom_left);
+    void _render_section_view_panel(const ImVec2& toolbar_top, float toolbar_bottom);
     void _render_separator_toolbar_right() const;
     void _render_separator_toolbar_left() const;
     bool _is_mouse_over_top_toolbar(const Vec2d& mouse_pos) const;
