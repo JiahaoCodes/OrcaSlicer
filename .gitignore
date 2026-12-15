@@ -20,8 +20,8 @@ xs/assertlib*
 .vs/*
 local-lib
 /src/TAGS
-/.vscode/
-/.vscode
+/.vscode/*
+!/.vscode/tasks.json
 build-linux/*
 deps/build*/*
 **/.DS_Store

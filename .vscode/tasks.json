@@ -1,0 +1,70 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build OrcaSlicer (Windows)",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-Command",
+                "$log = Join-Path '.vscode' ('build${input:buildTarget}-${input:buildConfig}-{0:yyyyMMdd-HHmmss-fff}.log' -f (Get-Date)); Write-Host ('Build log: ' + $log); & cmd.exe /d /c '.\\build_win.bat ${input:buildTarget} --config ${input:buildConfig} ${input:buildToolchain} 2>&1' | ForEach-Object { Write-Host $_; $_ } | Out-File -LiteralPath $log -Encoding utf8 -Width ([int]::MaxValue); exit $LASTEXITCODE"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "http_proxy": "http://127.0.0.1:7890",
+                    "https_proxy": "http://127.0.0.1:7890"
+                }
+            },
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "buildTarget",
+            "type": "pickString",
+            "description": "选择编译目标",
+            "options": [
+                {
+                    "label": "编译依赖",
+                    "value": "-d"
+                },
+                {
+                    "label": "编译 Slicer 主程序",
+                    "value": "-s"
+                }
+            ]
+        },
+        {
+            "id": "buildConfig",
+            "type": "pickString",
+            "description": "选择构建模式",
+            "options": [
+                "RelWithDebInfo",
+                "Release"
+            ],
+            "default": "RelWithDebInfo"
+        },
+        {
+            "id": "buildToolchain",
+            "type": "pickString",
+            "description": "选择编译工具链",
+            "options": [
+                {
+                    "label": "MSVC + MSBuild",
+                    "value": "--msvc --msbuild"
+                },
+                {
+                    "label": "clang-cl + Ninja",
+                    "value": "-l -x"
+                }
+            ],
+            "default": "--msvc --msbuild"
+        }
+    ]
+}
